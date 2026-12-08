@@ -1,1 +1,44 @@
+# Documentation directory (local spec pack)
 /docs
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Python caches and bytecode
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Packaging and build artifacts
+*.egg-info/
+build/
+dist/
+
+# Test, type-check, lint, and coverage caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
+.coverage
+htmlcov/
+
+# Environment files (keep .env.example)
+.env
+.env.*
+!.env.example
+
+# Logs and OS/IDE local workspace files
+*.log
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Generated harness reports
+harness/reports/*.json
+harness/reports/*.csv
