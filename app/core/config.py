@@ -36,6 +36,7 @@ class Settings(BaseSettings):
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
     replica_id: str = Field(default="api", min_length=1, max_length=64)
     scheduler_lock_key: int = Field(default=20261208, ge=1)
+    scheduler_poll_interval_seconds: float = Field(default=15.0, gt=0.0, le=3600.0)
 
     @field_validator("database_url")
     @classmethod

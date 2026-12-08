@@ -32,7 +32,15 @@ def test_create_app_initializes_fastapi_without_placeholder_business_routes() ->
     assert application.title == "Offline POS Ledger"
     assert application.state.settings.app_name == "Offline POS Ledger"
     assert application.state.settings.replica_id == "api-test"
-    paths = {route.path for route in application.routes}
-    assert "/api/v1/events/batch" not in paths
+    paths = set(application.openapi()["paths"].keys())
+    for route in application.routes:
+        path = getattr(route, "path", None)
+        if path:
+            paths.add(path)
+    assert "/health/live" in paths
+    assert "/health/ready" in paths
+    assert "/api/v1/events/batch" in paths
+    assert "/api/v1/events/{event_id}" in paths
+    assert "/api/v1/admin/rebuild" not in paths
     assert "/clock" not in paths
     assert isinstance(app, FastAPI)

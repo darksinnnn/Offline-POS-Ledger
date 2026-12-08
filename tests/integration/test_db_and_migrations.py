@@ -53,11 +53,24 @@ def test_alembic_downgrade_and_upgrade_cycle(test_db_url: str, migrated_engine: 
         assert tables == {"stores", "simulation_clock"}
 
 
-def test_seeded_stores_include_utc_and_non_utc(db_session: Session) -> None:
-    stores = {
-        store.store_id: store
-        for store in db_session.execute(select(Store)).scalars().all()
-    }
+def test_fresh_migration_does_not_seed_test_stores(
+    test_db_url: str,
+    migrated_engine: Engine,
+    db_session: Session,
+) -> None:
+    cfg = build_alembic_config(test_db_url)
+    command.downgrade(cfg, "base")
+    command.upgrade(cfg, "head")
+    db_session.expire_all()
+    stores = db_session.execute(select(Store)).scalars().all()
+    assert stores == []
+
+
+def test_seeded_stores_fixture_includes_utc_and_non_utc(
+    db_session: Session,
+    seeded_stores: list[Store],
+) -> None:
+    stores = {store.store_id: store for store in seeded_stores}
     assert "STORE-UTC" in stores
     assert stores["STORE-UTC"].timezone == "UTC"
     assert stores["STORE-UTC"].cutoff_minute == 120

@@ -11,3 +11,23 @@ class ClockConfigurationError(LedgerError):
 
 class ClockMonotonicityError(LedgerError):
     """Raised when attempting to move the simulation clock backwards."""
+
+
+class EventIdReuseError(LedgerError):
+    """Raised with HTTP 409 when an event_id is reused with a different canonical payload."""
+
+
+class UnknownStoreError(LedgerError):
+    """Raised when an event references an unknown or disabled store."""
+
+
+class BatchTooLargeError(LedgerError):
+    """Raised when a batch exceeds configured batch_max_size."""
+
+
+class RetryExhaustedError(LedgerError):
+    """Raised with HTTP 503 when retryable 40P01/40001 transaction errors exhaust retries."""
+
+
+class DayCloseTooEarlyError(LedgerError):
+    """Raised with HTTP 409 when closing a business day before its scheduled 02:00 cutoff outside simulation mode."""

@@ -57,5 +57,14 @@ def test_capture_clock_pair_rejects_simulation_outside_test_profile() -> None:
 
 
 def test_no_public_clock_control_http_route_exists() -> None:
-    paths = {route.path.lower() for route in app.routes}
-    assert not any("clock" in path for path in paths)
+    paths = set(app.openapi()["paths"].keys())
+    for route in app.routes:
+        path = getattr(route, "path", None)
+        if path:
+            paths.add(path)
+        nested = getattr(getattr(route, "router", None), "routes", ())
+        for subroute in nested:
+            subpath = getattr(subroute, "path", None)
+            if subpath:
+                paths.add(subpath)
+    assert not any("clock" in path.lower() for path in paths)

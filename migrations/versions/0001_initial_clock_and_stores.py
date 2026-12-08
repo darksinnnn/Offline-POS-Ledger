@@ -52,39 +52,12 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("id", name=op.f("pk_simulation_clock")),
     )
 
-    # Seed disabled singleton simulation_clock row
+    # Seed disabled singleton simulation_clock row (required system control row)
     op.execute(
         sa.text(
             "INSERT INTO simulation_clock (id, enabled, simulated_now) "
             "VALUES (1, false, NULL)"
         )
-    )
-
-    # Seed minimal store master configuration (UTC + non-UTC IANA timezones)
-    stores_table = sa.table(
-        "stores",
-        sa.column("store_id", sa.String),
-        sa.column("timezone", sa.String),
-        sa.column("cutoff_minute", sa.Integer),
-        sa.column("enabled", sa.Boolean),
-    )
-    op.bulk_insert(
-        stores_table,
-        [
-            {"store_id": "STORE-UTC", "timezone": "UTC", "cutoff_minute": 120, "enabled": True},
-            {
-                "store_id": "STORE-NYC",
-                "timezone": "America/New_York",
-                "cutoff_minute": 120,
-                "enabled": True,
-            },
-            {
-                "store_id": "STORE-BLR",
-                "timezone": "Asia/Kolkata",
-                "cutoff_minute": 120,
-                "enabled": True,
-            },
-        ],
     )
 
 
