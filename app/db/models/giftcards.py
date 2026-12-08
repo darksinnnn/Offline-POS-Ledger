@@ -178,18 +178,18 @@ class GiftCardLease(Base):
 
 
 class GiftCardLeaseSequence(Base):
-    """Ingested terminal-local offline event sequence numbers per lease and generation."""
+    """Ingested lease-scoped monotonic offline event sequence numbers per lease and generation."""
 
     __tablename__ = "gift_card_lease_sequences"
     __table_args__ = (
-        PrimaryKeyConstraint("generation_id", "lease_id", "terminal_seq", name="pk_gift_card_lease_sequences"),
+        PrimaryKeyConstraint("generation_id", "lease_id", "lease_seq", name="pk_gift_card_lease_sequences"),
         ForeignKeyConstraint(
             ["generation_id", "lease_id"],
             ["gift_card_leases.generation_id", "gift_card_leases.lease_id"],
             name="fk_gift_card_lease_sequences_lease",
             ondelete="CASCADE",
         ),
-        CheckConstraint("terminal_seq >= 1", name="positive_terminal_seq"),
+        CheckConstraint("lease_seq >= 1", name="positive_lease_seq"),
         CheckConstraint(
             "outcome_status IN ('ACCEPTED', 'REJECTED')",
             name="valid_outcome_status",
@@ -202,7 +202,7 @@ class GiftCardLeaseSequence(Base):
         nullable=False,
     )
     lease_id: Mapped[str] = mapped_column(String(128), nullable=False)
-    terminal_seq: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    lease_seq: Mapped[int] = mapped_column(BigInteger, nullable=False)
     event_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("event_log.event_id", ondelete="RESTRICT"),

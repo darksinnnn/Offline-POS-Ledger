@@ -59,3 +59,31 @@ class GiftCardValidationError(LedgerError):
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
         self.code = code
+
+
+class AccountNotFoundError(LedgerError):
+    """Raised with HTTP 404 when a referenced loyalty account does not exist."""
+
+
+class LoyaltyConflictError(LedgerError):
+    """Raised with HTTP 409 for loyalty conflicts (duplicate opening balance, negative/insufficient balance)."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+class LoyaltyValidationError(LedgerError):
+    """Raised with HTTP 422 for loyalty payload validation errors."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+class RebuildInvariantError(LedgerError):
+    """Raised when shadow projection rebuild fails independent domain invariant validation."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code

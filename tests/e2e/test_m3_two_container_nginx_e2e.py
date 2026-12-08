@@ -100,7 +100,7 @@ def test_m3_giftcard_flow_and_concurrency_via_nginx(m3_e2e_stores: list[str]) ->
                         "amount_minor": 2000,
                         "mode": "offline",
                         "lease_id": lease_id,
-                        "terminal_seq": 1,
+                        "lease_seq": 1,
                     },
                 }
             ]

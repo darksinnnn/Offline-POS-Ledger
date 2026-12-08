@@ -401,9 +401,9 @@ def apply_giftcard_redeem_event(
         session.flush()
         return OutcomeStatus.ACCEPTED, None, False
 
-    # Offline redemption via batch sync
+    # Offline redemption via batch sync (lease_seq starts independently at 1 per lease)
     lease_id: str = payload["lease_id"]
-    terminal_seq = int(payload["terminal_seq"])
+    lease_seq = int(payload["lease_seq"])
     lease = session.execute(
         select(GiftCardLease).where(
             GiftCardLease.generation_id == generation_id,
@@ -452,7 +452,7 @@ def apply_giftcard_redeem_event(
             select(GiftCardLeaseSequence).where(
                 GiftCardLeaseSequence.generation_id == generation_id,
                 GiftCardLeaseSequence.lease_id == lease_id,
-                GiftCardLeaseSequence.terminal_seq == terminal_seq,
+                GiftCardLeaseSequence.lease_seq == lease_seq,
             )
         ).scalar_one_or_none()
         if existing_seq is not None:
@@ -468,7 +468,7 @@ def apply_giftcard_redeem_event(
                     lease_id=lease_id,
                     store_id=event_row.store_id,
                     terminal_id=event_row.terminal_id,
-                    reason_code="DUPLICATE_TERMINAL_SEQ",
+                    reason_code="DUPLICATE_LEASE_SEQ",
                     created_at=event_row.decision_at,
                 )
             )
@@ -478,10 +478,10 @@ def apply_giftcard_redeem_event(
                 event_id=event_row.event_id,
                 event_ledger_seq=event_row.ledger_seq,
                 status=OutcomeStatus.REJECTED,
-                reason_code="DUPLICATE_TERMINAL_SEQ",
+                reason_code="DUPLICATE_LEASE_SEQ",
             )
             session.flush()
-            return OutcomeStatus.REJECTED, "DUPLICATE_TERMINAL_SEQ", False
+            return OutcomeStatus.REJECTED, "DUPLICATE_LEASE_SEQ", False
 
     decision = validate_offline_redemption(
         lease_card_id=lease.card_id,
@@ -504,7 +504,7 @@ def apply_giftcard_redeem_event(
             GiftCardLeaseSequence(
                 generation_id=generation_id,
                 lease_id=lease_id,
-                terminal_seq=terminal_seq,
+                lease_seq=lease_seq,
                 event_id=event_row.event_id,
                 outcome_status=(
                     OutcomeStatus.ACCEPTED.value if decision.accepted else OutcomeStatus.REJECTED.value

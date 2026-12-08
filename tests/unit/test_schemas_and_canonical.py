@@ -115,11 +115,11 @@ def test_offline_giftcard_redeem_requires_lease_id_and_naive_timestamps_rejected
                 "store_id": "STORE-UTC",
                 "terminal_id": "T-1",
                 "occurred_at": "2026-12-08T10:00:00Z",
-                "payload": {"card_id": "C-1", "amount_minor": 100, "mode": "offline", "terminal_seq": 1},
+                "payload": {"card_id": "C-1", "amount_minor": 100, "mode": "offline", "lease_seq": 1},
             }
         )
 
-    with pytest.raises(ValidationError, match="terminal_seq"):
+    with pytest.raises(ValidationError, match="lease_seq"):
         BatchEventIn.model_validate(
             {
                 "event_id": str(uuid.uuid4()),

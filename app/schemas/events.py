@@ -86,20 +86,20 @@ class GiftCardRedeemPayload(BaseModel):
     amount_minor: StrictPositiveMinorInt
     mode: Literal["online", "offline"]
     lease_id: NonEmptyStr | None = None
-    terminal_seq: StrictPositiveSeqInt | None = None
+    lease_seq: StrictPositiveSeqInt | None = None
 
     @model_validator(mode="after")
     def validate_mode_lease(self) -> "GiftCardRedeemPayload":
         if self.mode == "offline":
             if not self.lease_id:
                 raise ValueError("Offline giftcard_redeem requires lease_id")
-            if self.terminal_seq is None:
-                raise ValueError("Offline giftcard_redeem requires terminal_seq")
+            if self.lease_seq is None:
+                raise ValueError("Offline giftcard_redeem requires lease_seq")
         if self.mode == "online":
             if self.lease_id is not None:
                 raise ValueError("Online giftcard_redeem must not specify lease_id")
-            if self.terminal_seq is not None:
-                raise ValueError("Online giftcard_redeem must not specify terminal_seq")
+            if self.lease_seq is not None:
+                raise ValueError("Online giftcard_redeem must not specify lease_seq")
         return self
 
 

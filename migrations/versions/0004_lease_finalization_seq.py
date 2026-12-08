@@ -1,4 +1,4 @@
-"""Add terminal-local lease sequence tracking and finalized_seq high-watermark."""
+"""Add lease-scoped sequence tracking (1..N per lease) and finalized_seq high-watermark."""
 
 from __future__ import annotations
 
@@ -36,7 +36,7 @@ def upgrade() -> None:
         "gift_card_lease_sequences",
         sa.Column("generation_id", sa.BigInteger(), nullable=False),
         sa.Column("lease_id", sa.String(length=128), nullable=False),
-        sa.Column("terminal_seq", sa.BigInteger(), nullable=False),
+        sa.Column("lease_seq", sa.BigInteger(), nullable=False),
         sa.Column("event_id", postgresql.UUID(as_uuid=True), nullable=False),
         sa.Column("outcome_status", sa.String(length=32), nullable=False),
         sa.Column(
@@ -46,8 +46,8 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.CheckConstraint(
-            "terminal_seq >= 1",
-            name=op.f("ck_gift_card_lease_sequences_positive_terminal_seq"),
+            "lease_seq >= 1",
+            name=op.f("ck_gift_card_lease_sequences_positive_lease_seq"),
         ),
         sa.CheckConstraint(
             "outcome_status IN ('ACCEPTED', 'REJECTED')",
@@ -71,7 +71,7 @@ def upgrade() -> None:
             name="fk_gift_card_lease_sequences_lease",
             ondelete="CASCADE",
         ),
-        sa.PrimaryKeyConstraint("generation_id", "lease_id", "terminal_seq", name="pk_gift_card_lease_sequences"),
+        sa.PrimaryKeyConstraint("generation_id", "lease_id", "lease_seq", name="pk_gift_card_lease_sequences"),
     )
 
     op.execute(

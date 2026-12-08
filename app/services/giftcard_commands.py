@@ -9,23 +9,20 @@ from datetime import datetime
 from typing import Any, Callable
 
 from sqlalchemy import func, select, text
-from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.core.canonical import canonical_json_bytes, canonicalize_event_identity, compute_request_hash
+from app.core.canonical import canonical_json_bytes, canonicalize_event_identity
 from app.core.clock import capture_clock_pair
 from app.core.config import Settings, get_settings
 from app.core.errors import (
     CardNotFoundError,
     GiftCardConflictError,
     GiftCardValidationError,
-    IdempotencyKeyConflictError,
     LeaseNotFoundError,
     UnknownStoreError,
 )
 from app.core.logging import get_logger
 from app.db.models import (
-    ApiIdempotency,
     EventLog,
     GiftCard,
     GiftCardAudit,
@@ -60,7 +57,11 @@ from app.schemas.commands import (
     GiftCardTerminalLeaseOut,
 )
 from app.schemas.common import EventType, OutcomeStatus
-from app.services.day_close import _allocate_store_seq
+from app.services.command_helpers import (
+    CommandHttpResult,
+    append_central_event,
+    run_idempotent_command,
+)
 from app.services.lock_manager import (
     LockKey,
     acquire_aggregate_locks,
@@ -70,13 +71,8 @@ from app.services.lock_manager import (
 
 logger = get_logger(__name__)
 
-
-@dataclass(frozen=True, slots=True)
-class CommandHttpResult:
-    """HTTP status and JSON body returned by an idempotent command endpoint."""
-
-    status_code: int
-    body: dict[str, Any]
+_run_idempotent_command = run_idempotent_command
+_append_central_giftcard_event = append_central_event
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,127 +83,6 @@ class LeaseReleaseResult:
     transitioned_awaiting: int
     released_count: int
     released_lease_ids: list[str]
-
-
-def _run_idempotent_command(
-    session_factory: sessionmaker[Session],
-    *,
-    scope: str,
-    idempotency_key: str,
-    request_payload: Any,
-    settings: Settings,
-    fn: Callable[[Session], tuple[int, uuid.UUID | None, dict[str, Any]]],
-) -> CommandHttpResult:
-    """Claim (scope, idempotency_key) BEFORE aggregate locks and execute fn atomically."""
-    req_hash = compute_request_hash(request_payload)
-
-    def _tx(session: Session) -> CommandHttpResult:
-        acquire_writer_gate_shared(session)
-
-        # Claim idempotency slot before acquiring any aggregate mutex (ARCHITECTURE §5.1).
-        # Status 102 is a transient uncommitted placeholder visible only if concurrent;
-        # the row lock on SELECT ... FOR UPDATE serializes concurrent identical keys.
-        session.execute(
-            pg_insert(ApiIdempotency)
-            .values(
-                scope=scope,
-                idempotency_key=idempotency_key,
-                request_hash=req_hash,
-                event_id=None,
-                response_status=102,
-                response_body={},
-            )
-            .on_conflict_do_nothing(index_elements=["scope", "idempotency_key"])
-        )
-        idem_row = session.execute(
-            select(ApiIdempotency)
-            .where(
-                ApiIdempotency.scope == scope,
-                ApiIdempotency.idempotency_key == idempotency_key,
-            )
-            .with_for_update()
-        ).scalar_one()
-
-        if idem_row.response_status != 102:
-            if idem_row.request_hash != req_hash:
-                raise IdempotencyKeyConflictError(
-                    f"Idempotency-Key '{idempotency_key}' already used in scope '{scope}' with a different payload"
-                )
-            return CommandHttpResult(
-                status_code=idem_row.response_status,
-                body=dict(idem_row.response_body),
-            )
-
-        status_code, event_id, body = fn(session)
-        idem_row.request_hash = req_hash
-        idem_row.event_id = event_id
-        idem_row.response_status = status_code
-        idem_row.response_body = body
-        session.flush()
-        return CommandHttpResult(status_code=status_code, body=body)
-
-    return run_in_tx_with_retry(session_factory, _tx, settings=settings)
-
-
-def _append_central_giftcard_event(
-    session: Session,
-    *,
-    event_id: uuid.UUID,
-    event_type: EventType,
-    store_id: str | None,
-    terminal_id: str | None,
-    received_at: datetime,
-    decision_at: datetime,
-    payload: dict[str, Any],
-) -> EventLog:
-    envelope = canonicalize_event_identity(
-        event_id=event_id,
-        event_type=event_type.value,
-        store_id=store_id,
-        terminal_id=terminal_id,
-        occurred_at=decision_at,
-        payload=payload,
-    )
-    payload_hash = hashlib.sha256(canonical_json_bytes(envelope)).hexdigest()
-
-    store_seq: int | None = None
-    store_tz: str | None = None
-    store_cutoff: int | None = None
-    econ_date = None
-
-    if store_id is not None:
-        store_row = session.execute(
-            select(Store).where(Store.store_id == store_id)
-        ).scalar_one_or_none()
-        if store_row is None or not store_row.enabled:
-            raise UnknownStoreError(f"Unknown or disabled store_id: {store_id}")
-        store_seq = _allocate_store_seq(session, store_id)
-        store_tz = store_row.timezone
-        store_cutoff = store_row.cutoff_minute
-        from app.domain.business_date import derive_business_date
-
-        econ_date = derive_business_date(decision_at, store_tz, store_cutoff)
-
-    log_row = EventLog(
-        event_id=event_id,
-        payload_hash=payload_hash,
-        event_type=event_type.value,
-        batch_id=None,
-        store_id=store_id,
-        terminal_id=terminal_id,
-        occurred_at=decision_at,
-        received_at=received_at,
-        decision_at=decision_at,
-        economic_business_date=econ_date,
-        store_timezone=store_tz,
-        store_cutoff_minute=store_cutoff,
-        store_seq=store_seq,
-        schema_version=1,
-        payload=payload,
-    )
-    session.add(log_row)
-    session.flush()
-    return log_row
 
 
 def load_giftcard(
@@ -646,7 +521,7 @@ def release_lease_by_finalization(
             ):
                 raise GiftCardConflictError(
                     "FINALIZATION_SEQ_CONFLICT",
-                    f"Lease '{lease.lease_id}' was already finalized at terminal_seq={lease.finalized_seq}; "
+                    f"Lease '{lease.lease_id}' was already finalized at lease_seq={lease.finalized_seq}; "
                     f"cannot re-finalize at final_seq={request.final_seq}",
                 )
             resp = GiftCardLeaseReleaseResponse(
@@ -661,11 +536,11 @@ def release_lease_by_finalization(
             )
             return 200, lease.released_event_id, resp.model_dump(mode="json")
 
-        # Verify monotonic terminal-local sequence completeness (1..final_seq) under giftcard lock
+        # Verify monotonic lease-scoped sequence completeness (1..final_seq) under giftcard lock
         ingested_count_raw, max_seq_raw = session.execute(
             select(
-                func.count(GiftCardLeaseSequence.terminal_seq),
-                func.coalesce(func.max(GiftCardLeaseSequence.terminal_seq), 0),
+                func.count(GiftCardLeaseSequence.lease_seq),
+                func.coalesce(func.max(GiftCardLeaseSequence.lease_seq), 0),
             ).where(
                 GiftCardLeaseSequence.generation_id == active_gen,
                 GiftCardLeaseSequence.lease_id == lease.lease_id,

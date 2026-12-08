@@ -41,6 +41,6 @@ def test_create_app_initializes_fastapi_without_placeholder_business_routes() ->
     assert "/health/ready" in paths
     assert "/api/v1/events/batch" in paths
     assert "/api/v1/events/{event_id}" in paths
-    assert "/api/v1/admin/rebuild" not in paths
+    assert "/api/v1/admin/rebuild" in paths
     assert "/clock" not in paths
     assert isinstance(app, FastAPI)

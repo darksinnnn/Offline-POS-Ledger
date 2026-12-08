@@ -13,6 +13,7 @@ from app.schemas.common import (
     StrictNonNegativePointsInt,
     StrictNonNegativeSeqInt,
     StrictPositiveMinorInt,
+    StrictPositivePointsInt,
     UtcDateTime,
 )
 
@@ -243,3 +244,133 @@ class GiftCardQueryResponse(BaseModel):
     store_breakdown: list[GiftCardStoreBreakdownOut]
     terminal_leases: list[GiftCardTerminalLeaseOut]
     audit_history: list[GiftCardAuditOut]
+
+
+class LoyaltyOpeningBalanceRequest(BaseModel):
+    """Request body for POST /api/v1/loyalty/{account_id}/opening-balance."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    points: StrictNonNegativePointsInt
+
+
+class LoyaltyOpeningBalanceResponse(BaseModel):
+    """Response returned by POST /api/v1/loyalty/{account_id}/opening-balance."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    account_id: str
+    event_id: UUID
+    opening_balance_points: int
+    total_earned_points: int
+    total_burned_points: int
+    current_balance_points: int
+    status: str
+    debt_points: int
+
+
+class LoyaltyOnlineBurnRequest(BaseModel):
+    """Request body for POST /api/v1/loyalty/{account_id}/burn-online."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    points: StrictPositivePointsInt
+    store_id: NonEmptyStr | None = None
+    terminal_id: NonEmptyStr | None = None
+
+
+class LoyaltyOnlineBurnResponse(BaseModel):
+    """Response returned by POST /api/v1/loyalty/{account_id}/burn-online."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    account_id: str
+    event_id: UUID
+    points: int
+    store_id: str
+    total_earned_points: int
+    total_burned_points: int
+    current_balance_points: int
+    status: str
+    debt_points: int
+
+
+class LoyaltyStoreComponentOut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    store_id: str
+    earned_points: int
+    burned_points: int
+
+
+class LoyaltyAuditOut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    audit_id: int
+    event_id: UUID
+    audit_type: str
+    points: int
+    balance_after_points: int
+    debt_after_points: int
+    store_id: str | None
+    terminal_id: str | None
+    reason_code: str | None
+    created_at: datetime
+
+
+class LoyaltyQueryResponse(BaseModel):
+    """Response returned by GET /api/v1/loyalty/{account_id}."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    account_id: str
+    generation_id: int
+    opening_balance_points: int
+    has_opening_balance: bool
+    total_earned_points: int
+    total_burned_points: int
+    current_balance_points: int
+    status: str
+    is_negative_balance: bool
+    debt_points: int
+    store_components: list[LoyaltyStoreComponentOut]
+    audit_history: list[LoyaltyAuditOut]
+
+
+class RebuildOutcomeCountsOut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    accepted: int
+    rejected: int
+    pending_reference: int
+    resolved_pending: int
+
+
+class RebuildValidationOut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    store_day_totals_reconciled: bool
+    closed_days_preserved: bool
+    adjustments_validly_linked: bool
+    no_duplicate_financial_effects: bool
+    gift_card_balances_verified: bool
+    gift_card_exposure_verified: bool
+    loyalty_pn_counters_verified: bool
+    loyalty_negative_status_verified: bool
+
+
+class RebuildResponse(BaseModel):
+    """Response returned by POST /api/v1/admin/rebuild."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    previous_generation_id: int
+    new_generation_id: int
+    status: str
+    replayed_event_count: int
+    outcome_counts: RebuildOutcomeCountsOut
+    validation_results: RebuildValidationOut
+    previous_sha256: str
+    new_sha256: str
+    hashes_match: bool
+    duration_ms: float

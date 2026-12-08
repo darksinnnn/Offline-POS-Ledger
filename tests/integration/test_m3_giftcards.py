@@ -75,7 +75,7 @@ def _offline_redeem_ev(
     lease_id: str,
     amount_minor: int,
     occurred_at: datetime,
-    terminal_seq: int = 1,
+    lease_seq: int = 1,
     event_id: uuid.UUID | None = None,
 ) -> dict:
     return {
@@ -89,7 +89,7 @@ def _offline_redeem_ev(
             "amount_minor": amount_minor,
             "mode": "offline",
             "lease_id": lease_id,
-            "terminal_seq": terminal_seq,
+            "lease_seq": lease_seq,
         },
     }
 
@@ -329,7 +329,7 @@ def test_3000_balance_2000_emax_2500_store_cap_multi_store_and_rebuild_parity(
 
             # Partial offline sync on L1 (1000) then subsequent sync (1500), plus L2 (2500) -> balance -2000
             dup_eid = uuid.uuid4()
-            ev_p1 = _offline_redeem_ev(store_id=stores[0], terminal_id="T1", card_id=card_id, lease_id=f"L1-{card_id}", amount_minor=1000, occurred_at=t0 + timedelta(minutes=10), terminal_seq=1, event_id=dup_eid)
+            ev_p1 = _offline_redeem_ev(store_id=stores[0], terminal_id="T1", card_id=card_id, lease_id=f"L1-{card_id}", amount_minor=1000, occurred_at=t0 + timedelta(minutes=10), lease_seq=1, event_id=dup_eid)
             assert client.post("/api/v1/events/batch", json={"events": [ev_p1]}).json()["accepted"] == 1
             # Duplicate offline event replay -> duplicate, no double debit
             r_dup = client.post("/api/v1/events/batch", json={"events": [ev_p1]}).json()
@@ -339,15 +339,15 @@ def test_3000_balance_2000_emax_2500_store_cap_multi_store_and_rebuild_parity(
             advance_simulation_clock_by(db_session, timedelta(hours=6))
             db_session.commit()
 
-            ev_p2 = _offline_redeem_ev(store_id=stores[0], terminal_id="T1", card_id=card_id, lease_id=f"L1-{card_id}", amount_minor=1500, occurred_at=t0 + timedelta(minutes=20), terminal_seq=2)
-            ev_s2 = _offline_redeem_ev(store_id=stores[1], terminal_id="T1", card_id=card_id, lease_id=f"L2-{card_id}", amount_minor=2500, occurred_at=t0 + timedelta(minutes=30), terminal_seq=1)
+            ev_p2 = _offline_redeem_ev(store_id=stores[0], terminal_id="T1", card_id=card_id, lease_id=f"L1-{card_id}", amount_minor=1500, occurred_at=t0 + timedelta(minutes=20), lease_seq=2)
+            ev_s2 = _offline_redeem_ev(store_id=stores[1], terminal_id="T1", card_id=card_id, lease_id=f"L2-{card_id}", amount_minor=2500, occurred_at=t0 + timedelta(minutes=30), lease_seq=1)
             # Over-lease redemption (+1) -> rejected OFFLINE_ALLOWANCE_EXCEEDED
-            ev_over = _offline_redeem_ev(store_id=stores[1], terminal_id="T1", card_id=card_id, lease_id=f"L2-{card_id}", amount_minor=1, occurred_at=t0 + timedelta(minutes=35), terminal_seq=2)
+            ev_over = _offline_redeem_ev(store_id=stores[1], terminal_id="T1", card_id=card_id, lease_id=f"L2-{card_id}", amount_minor=1, occurred_at=t0 + timedelta(minutes=35), lease_seq=2)
             # Wrong terminal / wrong store / wrong lease -> rejected
-            ev_wrong_term = _offline_redeem_ev(store_id=stores[0], terminal_id="T99", card_id=card_id, lease_id=f"L1-{card_id}", amount_minor=100, occurred_at=t0 + timedelta(minutes=15), terminal_seq=99)
-            ev_wrong_card = _offline_redeem_ev(store_id=stores[0], terminal_id="T1", card_id=other_card_id, lease_id=f"L1-{card_id}", amount_minor=100, occurred_at=t0 + timedelta(minutes=15), terminal_seq=98)
-            ev_before_issue = _offline_redeem_ev(store_id=stores[0], terminal_id="T1", card_id=card_id, lease_id=f"L1-{card_id}", amount_minor=100, occurred_at=t0 - timedelta(seconds=1), terminal_seq=3)
-            ev_at_expiry = _offline_redeem_ev(store_id=stores[0], terminal_id="T1", card_id=card_id, lease_id=f"L1-{card_id}", amount_minor=100, occurred_at=exp, terminal_seq=4)
+            ev_wrong_term = _offline_redeem_ev(store_id=stores[0], terminal_id="T99", card_id=card_id, lease_id=f"L1-{card_id}", amount_minor=100, occurred_at=t0 + timedelta(minutes=15), lease_seq=99)
+            ev_wrong_card = _offline_redeem_ev(store_id=stores[0], terminal_id="T1", card_id=other_card_id, lease_id=f"L1-{card_id}", amount_minor=100, occurred_at=t0 + timedelta(minutes=15), lease_seq=98)
+            ev_before_issue = _offline_redeem_ev(store_id=stores[0], terminal_id="T1", card_id=card_id, lease_id=f"L1-{card_id}", amount_minor=100, occurred_at=t0 - timedelta(seconds=1), lease_seq=3)
+            ev_at_expiry = _offline_redeem_ev(store_id=stores[0], terminal_id="T1", card_id=card_id, lease_id=f"L1-{card_id}", amount_minor=100, occurred_at=exp, lease_seq=4)
 
             batch2 = client.post(
                 "/api/v1/events/batch",
@@ -427,7 +427,7 @@ def test_3000_balance_2000_emax_2500_store_cap_multi_store_and_rebuild_parity(
     assert rep_leases == live_leases
 
     live_seqs = [
-        (s.lease_id, s.terminal_seq, s.event_id, s.outcome_status)
+        (s.lease_id, s.lease_seq, s.event_id, s.outcome_status)
         for s in db_session.execute(
             select(GiftCardLeaseSequence)
             .join(
@@ -436,11 +436,11 @@ def test_3000_balance_2000_emax_2500_store_cap_multi_store_and_rebuild_parity(
                 & (GiftCardLease.lease_id == GiftCardLeaseSequence.lease_id),
             )
             .where(GiftCardLease.generation_id == 1, GiftCardLease.card_id == card_id)
-            .order_by(GiftCardLeaseSequence.lease_id, GiftCardLeaseSequence.terminal_seq)
+            .order_by(GiftCardLeaseSequence.lease_id, GiftCardLeaseSequence.lease_seq)
         ).scalars()
     ]
     rep_seqs = [
-        (s.lease_id, s.terminal_seq, s.event_id, s.outcome_status)
+        (s.lease_id, s.lease_seq, s.event_id, s.outcome_status)
         for s in db_session.execute(
             select(GiftCardLeaseSequence)
             .join(
@@ -449,7 +449,7 @@ def test_3000_balance_2000_emax_2500_store_cap_multi_store_and_rebuild_parity(
                 & (GiftCardLease.lease_id == GiftCardLeaseSequence.lease_id),
             )
             .where(GiftCardLease.generation_id == gen2.generation_id, GiftCardLease.card_id == card_id)
-            .order_by(GiftCardLeaseSequence.lease_id, GiftCardLeaseSequence.terminal_seq)
+            .order_by(GiftCardLeaseSequence.lease_id, GiftCardLeaseSequence.lease_seq)
         ).scalars()
     ]
     assert rep_seqs == live_seqs
@@ -533,13 +533,13 @@ def test_reconciliation_deadline_boundaries_scheduler_release_and_manual_race(
                 # Advance to 1s BEFORE deadline -> upload accepted; advance to EXACTLY deadline -> upload accepted; scheduler does NOT release
                 advance_simulation_clock_by(db_session, (deadline - timedelta(seconds=1)) - exp)
                 db_session.commit()
-                ev_before = _offline_redeem_ev(store_id=stores[0], terminal_id="T1", card_id=card_id, lease_id=l_at_dl, amount_minor=400, occurred_at=exp - timedelta(minutes=1), terminal_seq=1)
+                ev_before = _offline_redeem_ev(store_id=stores[0], terminal_id="T1", card_id=card_id, lease_id=l_at_dl, amount_minor=400, occurred_at=exp - timedelta(minutes=1), lease_seq=1)
                 assert client.post("/api/v1/events/batch", json={"events": [ev_before]}).json()["accepted"] == 1
 
                 advance_simulation_clock_by(db_session, timedelta(seconds=1))  # == deadline
                 db_session.commit()
                 assert shell.run_tick() is True  # must NOT release at equality!
-                ev_exact = _offline_redeem_ev(store_id=stores[0], terminal_id="T1", card_id=card_id, lease_id=l_at_dl, amount_minor=600, occurred_at=exp - timedelta(minutes=1), terminal_seq=2)
+                ev_exact = _offline_redeem_ev(store_id=stores[0], terminal_id="T1", card_id=card_id, lease_id=l_at_dl, amount_minor=600, occurred_at=exp - timedelta(minutes=1), lease_seq=2)
                 assert client.post("/api/v1/events/batch", json={"events": [ev_exact]}).json()["accepted"] == 1
 
                 # Expired lease cannot be reused / refreshed while AWAITING_RECONCILIATION
@@ -554,7 +554,7 @@ def test_reconciliation_deadline_boundaries_scheduler_release_and_manual_race(
                 # Advance 1s PAST deadline -> upload rejected; race scheduler vs manual release on l_race!
                 advance_simulation_clock_by(db_session, timedelta(seconds=1))
                 db_session.commit()
-                ev_after = _offline_redeem_ev(store_id=stores[0], terminal_id="T1", card_id=card_id, lease_id=l_at_dl, amount_minor=100, occurred_at=exp - timedelta(minutes=1), terminal_seq=3)
+                ev_after = _offline_redeem_ev(store_id=stores[0], terminal_id="T1", card_id=card_id, lease_id=l_at_dl, amount_minor=100, occurred_at=exp - timedelta(minutes=1), lease_seq=3)
                 r_after = client.post("/api/v1/events/batch", json={"events": [ev_after]}).json()
                 assert r_after["rejected"] == 1
                 assert r_after["items"][0]["reason"] == "RECONCILIATION_DEADLINE_EXCEEDED"
@@ -732,7 +732,7 @@ def test_terminal_finalization_sequence_completeness_and_idempotency(
     db_session: Session,
     sim_clock_guard: None,
 ) -> None:
-    """Verify monotonic terminal_seq high-watermark enforcement on early lease release."""
+    """Verify monotonic lease-scoped lease_seq high-watermark enforcement on early lease release."""
     stores = _create_m3_stores(db_session, 2)
     t0 = datetime(2026, 12, 8, 13, 0, 0, tzinfo=timezone.utc)
     exp = t0 + timedelta(hours=6)
@@ -868,15 +868,15 @@ def test_terminal_finalization_sequence_completeness_and_idempotency(
             assert rel_zero_bad.json()["error"] == "FINALIZATION_SEQ_CONFLICT"
 
             # 3. Out-of-order ingestion on l_fin: seq=1 and seq=3 arrive, seq=2 is missing
-            ev1 = _offline_redeem_ev(store_id=stores[0], terminal_id="T1", card_id=card_id, lease_id=l_fin, amount_minor=600, occurred_at=t0 + timedelta(minutes=2), terminal_seq=1)
-            ev3 = _offline_redeem_ev(store_id=stores[0], terminal_id="T1", card_id=card_id, lease_id=l_fin, amount_minor=500, occurred_at=t0 + timedelta(minutes=4), terminal_seq=3)
-            # Conflicting new event_id trying to reuse terminal_seq=1 -> rejected DUPLICATE_TERMINAL_SEQ
-            ev1_dup_seq = _offline_redeem_ev(store_id=stores[0], terminal_id="T1", card_id=card_id, lease_id=l_fin, amount_minor=100, occurred_at=t0 + timedelta(minutes=2), terminal_seq=1)
+            ev1 = _offline_redeem_ev(store_id=stores[0], terminal_id="T1", card_id=card_id, lease_id=l_fin, amount_minor=600, occurred_at=t0 + timedelta(minutes=2), lease_seq=1)
+            ev3 = _offline_redeem_ev(store_id=stores[0], terminal_id="T1", card_id=card_id, lease_id=l_fin, amount_minor=500, occurred_at=t0 + timedelta(minutes=4), lease_seq=3)
+            # Conflicting new event_id trying to reuse lease_seq=1 -> rejected DUPLICATE_LEASE_SEQ
+            ev1_dup_seq = _offline_redeem_ev(store_id=stores[0], terminal_id="T1", card_id=card_id, lease_id=l_fin, amount_minor=100, occurred_at=t0 + timedelta(minutes=2), lease_seq=1)
 
             b_gap = c1.post("/api/v1/events/batch", json={"events": [ev1, ev3, ev1_dup_seq]}).json()
             assert b_gap["accepted"] == 2
             assert b_gap["rejected"] == 1
-            assert b_gap["items"][2]["reason"] == "DUPLICATE_TERMINAL_SEQ"
+            assert b_gap["items"][2]["reason"] == "DUPLICATE_LEASE_SEQ"
 
             # Finalizing at final_seq=3 fails because seq=2 is missing; allowance NOT released
             gap_fail = c2.post(
@@ -910,7 +910,7 @@ def test_terminal_finalization_sequence_completeness_and_idempotency(
             assert c1.get(f"/api/v1/giftcards/{card_id}").json()["total_active_lease_allowance_minor"] == 1400
 
             # 4. Ingest missing seq=2 (400 minor), then retry final_seq=3 -> RELEASED (unused 1000 freed)
-            ev2 = _offline_redeem_ev(store_id=stores[0], terminal_id="T1", card_id=card_id, lease_id=l_fin, amount_minor=400, occurred_at=t0 + timedelta(minutes=3), terminal_seq=2)
+            ev2 = _offline_redeem_ev(store_id=stores[0], terminal_id="T1", card_id=card_id, lease_id=l_fin, amount_minor=400, occurred_at=t0 + timedelta(minutes=3), lease_seq=2)
             assert c2.post("/api/v1/events/batch", json={"events": [ev2]}).json()["accepted"] == 1
 
             fin_ok = c1.post(
@@ -961,7 +961,7 @@ def test_terminal_finalization_sequence_completeness_and_idempotency(
             assert fin_new_key.json()["finalized_seq"] == 3
 
             # Late seq=4 after finalization is rejected LEASE_ALREADY_RELEASED
-            ev4 = _offline_redeem_ev(store_id=stores[0], terminal_id="T1", card_id=card_id, lease_id=l_fin, amount_minor=100, occurred_at=t0 + timedelta(minutes=5), terminal_seq=4)
+            ev4 = _offline_redeem_ev(store_id=stores[0], terminal_id="T1", card_id=card_id, lease_id=l_fin, amount_minor=100, occurred_at=t0 + timedelta(minutes=5), lease_seq=4)
             late_r = c1.post("/api/v1/events/batch", json={"events": [ev4]}).json()
             assert late_r["rejected"] == 1
             assert late_r["items"][0]["reason"] == "LEASE_ALREADY_RELEASED"
@@ -1126,10 +1126,10 @@ def test_aptos_40_card_five_store_concurrent_scenario(
                     expected_unique_debit[cid] = 3000
 
                 l_a, l_b = leases[0], leases[1]
-                ev_a1 = _offline_redeem_ev(store_id=l_a["store_id"], terminal_id="T1", card_id=cid, lease_id=l_a["lease_id"], amount_minor=amts[0], occurred_at=t0 + timedelta(minutes=1), terminal_seq=1)
-                ev_a2 = _offline_redeem_ev(store_id=l_a["store_id"], terminal_id="T1", card_id=cid, lease_id=l_a["lease_id"], amount_minor=amts[1], occurred_at=t0 + timedelta(minutes=2), terminal_seq=2)
-                ev_b1 = _offline_redeem_ev(store_id=l_b["store_id"], terminal_id="T1", card_id=cid, lease_id=l_b["lease_id"], amount_minor=amts[0], occurred_at=t0 + timedelta(minutes=3), terminal_seq=1)
-                ev_b2 = _offline_redeem_ev(store_id=l_b["store_id"], terminal_id="T1", card_id=cid, lease_id=l_b["lease_id"], amount_minor=amts[1], occurred_at=t0 + timedelta(minutes=4), terminal_seq=2)
+                ev_a1 = _offline_redeem_ev(store_id=l_a["store_id"], terminal_id="T1", card_id=cid, lease_id=l_a["lease_id"], amount_minor=amts[0], occurred_at=t0 + timedelta(minutes=1), lease_seq=1)
+                ev_a2 = _offline_redeem_ev(store_id=l_a["store_id"], terminal_id="T1", card_id=cid, lease_id=l_a["lease_id"], amount_minor=amts[1], occurred_at=t0 + timedelta(minutes=2), lease_seq=2)
+                ev_b1 = _offline_redeem_ev(store_id=l_b["store_id"], terminal_id="T1", card_id=cid, lease_id=l_b["lease_id"], amount_minor=amts[0], occurred_at=t0 + timedelta(minutes=3), lease_seq=1)
+                ev_b2 = _offline_redeem_ev(store_id=l_b["store_id"], terminal_id="T1", card_id=cid, lease_id=l_b["lease_id"], amount_minor=amts[1], occurred_at=t0 + timedelta(minutes=4), lease_seq=2)
                 expected_accepted_count[cid] = 4
                 dup_events_by_card[cid] = [ev_a1, ev_b2]
 
@@ -1138,7 +1138,7 @@ def test_aptos_40_card_five_store_concurrent_scenario(
                 b2_evs = [ev_b1, ev_b2, ev_a1]  # includes duplicate ev_a1
                 if is_full_overspend:
                     b2_evs.append(
-                        _offline_redeem_ev(store_id=l_b["store_id"], terminal_id="T1", card_id=cid, lease_id=l_b["lease_id"], amount_minor=1, occurred_at=t0 + timedelta(minutes=5), terminal_seq=3)
+                        _offline_redeem_ev(store_id=l_b["store_id"], terminal_id="T1", card_id=cid, lease_id=l_b["lease_id"], amount_minor=1, occurred_at=t0 + timedelta(minutes=5), lease_seq=3)
                     )
 
                 bar = threading.Barrier(2, timeout=10)
@@ -1281,3 +1281,180 @@ def test_aptos_40_card_five_store_concurrent_scenario(
     finally:
         app1.state.engine.dispose()
         app2.state.engine.dispose()
+
+
+def test_same_terminal_consecutive_leases_independent_lease_seq(
+    test_db_url: str,
+    db_session: Session,
+    sim_clock_guard: None,
+) -> None:
+    """Same terminal receives consecutive leases, each starting lease_seq independently at 1."""
+    stores = _create_m3_stores(db_session, 1)
+    t0 = datetime(2026, 12, 8, 16, 0, 0, tzinfo=timezone.utc)
+    exp = t0 + timedelta(hours=6)
+    initialize_simulation_clock(db_session, t0)
+    db_session.commit()
+
+    rt_url = _runtime_db_url(test_db_url)
+    app = create_app(
+        settings=Settings(
+            _env_file=None,
+            database_url=rt_url,
+            deployment_profile="test",
+            app_simulation_mode=True,
+            replica_id="api1-consec",
+        )
+    )
+    card_id = f"GC-CONSEC-{uuid.uuid4().hex[:8]}"
+    l1_id = f"L1-{card_id}"
+    l2_id = f"L2-{card_id}"
+
+    try:
+        with TestClient(app) as client:
+            assert (
+                client.post(
+                    f"/api/v1/giftcards/{card_id}/load",
+                    headers={"Idempotency-Key": "init-consec"},
+                    json={"amount_minor": 4000, "max_exposure_minor": 1000, "max_store_allowance_minor": 3000},
+                ).status_code
+                == 201
+            )
+
+            # Lease 1 on (stores[0], T1)
+            r_l1 = client.post(
+                f"/api/v1/giftcards/{card_id}/leases",
+                headers={"Idempotency-Key": "issue-l1"},
+                json={
+                    "lease_id": l1_id,
+                    "store_id": stores[0],
+                    "terminal_id": "T1",
+                    "allowance_minor": 2000,
+                    "expires_at": exp.isoformat(),
+                },
+            )
+            assert r_l1.status_code == 201
+
+            advance_simulation_clock_by(db_session, timedelta(minutes=10))
+            db_session.commit()
+
+            # Lease 1 ingests lease_seq=1 (500) + conflicting duplicate lease_seq=1 (rejected)
+            l1_ev1 = _offline_redeem_ev(store_id=stores[0], terminal_id="T1", card_id=card_id, lease_id=l1_id, amount_minor=500, occurred_at=t0 + timedelta(minutes=1), lease_seq=1)
+            l1_ev1_dup = _offline_redeem_ev(store_id=stores[0], terminal_id="T1", card_id=card_id, lease_id=l1_id, amount_minor=100, occurred_at=t0 + timedelta(minutes=1), lease_seq=1)
+            b1 = client.post("/api/v1/events/batch", json={"events": [l1_ev1, l1_ev1_dup]}).json()
+            assert b1["accepted"] == 1
+            assert b1["rejected"] == 1
+            assert b1["items"][1]["reason"] == "DUPLICATE_LEASE_SEQ"
+
+            # Premature finalization at final_seq=2 before lease_seq=2 arrives must fail cleanly
+            gap1 = client.post(
+                f"/api/v1/giftcards/{card_id}/leases/{l1_id}/release",
+                headers={"Idempotency-Key": "rel-l1-gap"},
+                json={
+                    "store_id": stores[0],
+                    "terminal_id": "T1",
+                    "terminal_finalized": True,
+                    "final_seq": 2,
+                    "finalized_at": (t0 + timedelta(minutes=10)).isoformat(),
+                },
+            )
+            assert gap1.status_code == 409
+            assert gap1.json()["error"] == "INCOMPLETE_OFFLINE_SEQUENCE"
+
+            # Ingest lease_seq=2 (300), then finalize Lease 1 at final_seq=2
+            l1_ev2 = _offline_redeem_ev(store_id=stores[0], terminal_id="T1", card_id=card_id, lease_id=l1_id, amount_minor=300, occurred_at=t0 + timedelta(minutes=2), lease_seq=2)
+            assert client.post("/api/v1/events/batch", json={"events": [l1_ev2]}).json()["accepted"] == 1
+
+            rel1 = client.post(
+                f"/api/v1/giftcards/{card_id}/leases/{l1_id}/release",
+                headers={"Idempotency-Key": "rel-l1-ok"},
+                json={
+                    "store_id": stores[0],
+                    "terminal_id": "T1",
+                    "terminal_finalized": True,
+                    "final_seq": 2,
+                    "finalized_at": (t0 + timedelta(minutes=10)).isoformat(),
+                },
+            )
+            assert rel1.status_code == 200
+            assert rel1.json()["status"] == "RELEASED"
+            assert rel1.json()["finalized_seq"] == 2
+
+            # Now issue consecutive Lease 2 on the EXACT SAME card, store, and terminal T1
+            r_l2 = client.post(
+                f"/api/v1/giftcards/{card_id}/leases",
+                headers={"Idempotency-Key": "issue-l2"},
+                json={
+                    "lease_id": l2_id,
+                    "store_id": stores[0],
+                    "terminal_id": "T1",
+                    "allowance_minor": 1500,
+                    "expires_at": (exp + timedelta(hours=2)).isoformat(),
+                },
+            )
+            assert r_l2.status_code == 201
+
+            advance_simulation_clock_by(db_session, timedelta(minutes=10))
+            db_session.commit()
+
+            # Second lease independently starts at lease_seq=1; submit lease_seq=2 first to prove gap protection
+            l2_ev2 = _offline_redeem_ev(store_id=stores[0], terminal_id="T1", card_id=card_id, lease_id=l2_id, amount_minor=400, occurred_at=t0 + timedelta(minutes=12), lease_seq=2)
+            l2_ev2_dup = _offline_redeem_ev(store_id=stores[0], terminal_id="T1", card_id=card_id, lease_id=l2_id, amount_minor=100, occurred_at=t0 + timedelta(minutes=12), lease_seq=2)
+            b2 = client.post("/api/v1/events/batch", json={"events": [l2_ev2, l2_ev2_dup]}).json()
+            assert b2["accepted"] == 1
+            assert b2["rejected"] == 1
+            assert b2["items"][1]["reason"] == "DUPLICATE_LEASE_SEQ"
+
+            gap2 = client.post(
+                f"/api/v1/giftcards/{card_id}/leases/{l2_id}/release",
+                headers={"Idempotency-Key": "rel-l2-gap"},
+                json={
+                    "store_id": stores[0],
+                    "terminal_id": "T1",
+                    "terminal_finalized": True,
+                    "final_seq": 2,
+                    "finalized_at": (t0 + timedelta(minutes=20)).isoformat(),
+                },
+            )
+            assert gap2.status_code == 409
+            assert gap2.json()["error"] == "INCOMPLETE_OFFLINE_SEQUENCE"
+
+            # Second lease starts independently at lease_seq=1; once seq=1 arrives, Lease 2 finalizes cleanly
+            l2_ev1 = _offline_redeem_ev(store_id=stores[0], terminal_id="T1", card_id=card_id, lease_id=l2_id, amount_minor=250, occurred_at=t0 + timedelta(minutes=11), lease_seq=1)
+            assert client.post("/api/v1/events/batch", json={"events": [l2_ev1]}).json()["accepted"] == 1
+
+            rel2 = client.post(
+                f"/api/v1/giftcards/{card_id}/leases/{l2_id}/release",
+                headers={"Idempotency-Key": "rel-l2-ok"},
+                json={
+                    "store_id": stores[0],
+                    "terminal_id": "T1",
+                    "terminal_finalized": True,
+                    "final_seq": 2,
+                    "finalized_at": (t0 + timedelta(minutes=20)).isoformat(),
+                },
+            )
+            assert rel2.status_code == 200
+            assert rel2.json()["status"] == "RELEASED"
+            assert rel2.json()["finalized_seq"] == 2
+
+            # Verify final card totals (4000 - (500 + 300) - (400 + 250) = 2550) & sequence rows per lease
+            q = client.get(f"/api/v1/giftcards/{card_id}").json()
+            assert q["current_balance_minor"] == 2550
+            assert q["total_active_lease_allowance_minor"] == 0
+            assert q["spendable_online_minor"] == 2550
+            assert [l["finalized_seq"] for l in q["terminal_leases"]] == [2, 2]
+
+            seqs_l1 = db_session.execute(
+                select(GiftCardLeaseSequence.lease_seq)
+                .where(GiftCardLeaseSequence.generation_id == 1, GiftCardLeaseSequence.lease_id == l1_id)
+                .order_by(GiftCardLeaseSequence.lease_seq)
+            ).scalars().all()
+            seqs_l2 = db_session.execute(
+                select(GiftCardLeaseSequence.lease_seq)
+                .where(GiftCardLeaseSequence.generation_id == 1, GiftCardLeaseSequence.lease_id == l2_id)
+                .order_by(GiftCardLeaseSequence.lease_seq)
+            ).scalars().all()
+            assert seqs_l1 == [1, 2]
+            assert seqs_l2 == [1, 2]
+    finally:
+        app.state.engine.dispose()

@@ -5,9 +5,11 @@ from typing import AsyncIterator
 
 from fastapi import FastAPI, Request, Response
 
+from app.api.routes.admin import router as admin_router
 from app.api.routes.events import router as events_router
 from app.api.routes.giftcards import router as giftcards_router
 from app.api.routes.health import router as health_router
+from app.api.routes.loyalty import router as loyalty_router
 from app.api.routes.stores import router as stores_router
 from app.core.config import Settings, get_settings
 from app.core.database import create_db_engine, create_session_factory
@@ -51,6 +53,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(events_router)
     application.include_router(stores_router)
     application.include_router(giftcards_router)
+    application.include_router(loyalty_router)
+    application.include_router(admin_router)
     return application
 
 

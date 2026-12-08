@@ -21,6 +21,7 @@ from app.db.models import EventBatch, EventLog, EventOutcome, Store, StoreStream
 from app.domain.business_date import derive_business_date
 from app.projections.giftcards_writer import apply_giftcard_redeem_event
 from app.projections.live_writer import apply_sale_return_void_event
+from app.projections.loyalty_writer import apply_loyalty_event
 from app.schemas.common import (
     BatchIngestResponse,
     BatchItemResult,
@@ -395,20 +396,13 @@ def ingest_batch(
                     if is_flagged:
                         flagged_indices.add(item.index)
                 else:
-                    # Loyalty domain processor is implemented in M4.
-                    outcome_row = EventOutcome(
+                    outcome_status, reason_code, is_flagged = apply_loyalty_event(
+                        session,
                         generation_id=active_gen,
-                        event_id=log_row.event_id,
-                        event_ledger_seq=log_row.ledger_seq,
-                        status=OutcomeStatus.ACCEPTED.value,
-                        reason_code=None,
-                        sale_ref_id=sale_ref_id,
-                        posting_business_date=None,
-                        resolved_by_ledger_seq=None,
+                        event_row=log_row,
                     )
-                    session.add(outcome_row)
-                    session.flush()
-                    outcome_status, reason_code = OutcomeStatus.ACCEPTED, None
+                    if is_flagged:
+                        flagged_indices.add(item.index)
 
                 new_event_ids_by_index[item.index] = log_row.event_id
                 retained_results_by_index[item.index] = (
