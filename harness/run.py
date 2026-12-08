@@ -355,10 +355,45 @@ def _run_harness_inner(config: HarnessConfig) -> tuple[bool, dict[str, Any]]:
         "accepted": w1_stats["accepted"] + w2_stats["accepted"] + sum(o.accepted for o in outage_results) + dup_stats["accepted"],
         "duplicates": w1_stats["duplicates"] + w2_stats["duplicates"] + sum(o.duplicates_observed for o in outage_results) + dup_stats["duplicates"],
         "rejected": w1_stats["rejected"] + w2_stats["rejected"] + sum(o.rejected for o in outage_results) + dup_stats["rejected"],
-        "pending": w1_stats["pending"] + w2_stats["pending"] + sum(o.accepted for o in []),  # note: HTTP batch reports pending items initially parked; later resolved when sale arrives
+        "pending": w1_stats["pending"] + w2_stats["pending"] + sum(o.pending for o in outage_results) + dup_stats["pending"],
         "flagged": w1_stats["flagged"] + w2_stats["flagged"] + sum(o.flagged for o in outage_results) + dup_stats["flagged"],
     }
-    ing_totals["pending"] = w1_stats["pending"] + w2_stats["pending"]
+    ing_totals["submitted_sum_check"] = (
+        ing_totals["accepted"]
+        + ing_totals["duplicates"]
+        + ing_totals["rejected"]
+        + ing_totals["pending"]
+    )
+    ing_breakdown = {
+        "wave1": {
+            "accepted": w1_stats["accepted"],
+            "duplicates": w1_stats["duplicates"],
+            "rejected": w1_stats["rejected"],
+            "pending": w1_stats["pending"],
+            "flagged": w1_stats["flagged"],
+        },
+        "wave2": {
+            "accepted": w2_stats["accepted"],
+            "duplicates": w2_stats["duplicates"],
+            "rejected": w2_stats["rejected"],
+            "pending": w2_stats["pending"],
+            "flagged": w2_stats["flagged"],
+        },
+        "outages": {
+            "accepted": sum(o.accepted for o in outage_results),
+            "duplicates": sum(o.duplicates_observed for o in outage_results),
+            "rejected": sum(o.rejected for o in outage_results),
+            "pending": sum(o.pending for o in outage_results),
+            "flagged": sum(o.flagged for o in outage_results),
+        },
+        "duplicate_replay": {
+            "accepted": dup_stats["accepted"],
+            "duplicates": dup_stats["duplicates"],
+            "rejected": dup_stats["rejected"],
+            "pending": dup_stats["pending"],
+            "flagged": dup_stats["flagged"],
+        },
+    }
 
     # --- Phase F: Gift Card 40-Card Stress & Loyalty Convergence ---
     gc_stress = run_40_card_giftcard_stress(
@@ -457,6 +492,7 @@ def _run_harness_inner(config: HarnessConfig) -> tuple[bool, dict[str, Any]]:
             },
         },
         "ingestion_totals": ing_totals,
+        "ingestion_breakdown": ing_breakdown,
         "oracle_totals": {
             "submitted_attempts": oracle.submitted_attempts,
             "accepted": oracle.accepted_count,

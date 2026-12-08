@@ -24,6 +24,7 @@ class OutageRecoveryResult:
     accepted: int
     duplicates_observed: int
     rejected: int
+    pending: int
     flagged: int
     replicas_used: list[str]
     duration_ms: float
@@ -44,6 +45,7 @@ def execute_outage_recoveries(
         accepted = 0
         dups = 0
         rejected = 0
+        pending = 0
         flagged = 0
         replicas: set[str] = set()
         oracle_feed: list[tuple[dict[str, Any], datetime]] = []
@@ -62,6 +64,7 @@ def execute_outage_recoveries(
                 accepted += int(body["accepted"])
                 dups += int(body["duplicates"])
                 rejected += int(body["rejected"])
+                pending += int(body["pending"])
                 flagged += int(body["flagged"])
                 for ev in batch:
                     oracle_feed.append((ev, dec_ts))
@@ -76,6 +79,7 @@ def execute_outage_recoveries(
             accepted=accepted,
             duplicates_observed=dups,
             rejected=rejected,
+            pending=pending,
             flagged=flagged,
             replicas_used=sorted(replicas),
             duration_ms=elapsed_ms,
