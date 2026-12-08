@@ -43,6 +43,10 @@ def validate_generation_invariants(
 ) -> RebuildValidationResult:
     """Independently cross-check all projections in generation_id against event_log & outcomes."""
     params = {"gen": generation_id}
+    is_pg = session.bind is not None and session.bind.dialect.name == "postgresql"
+    if is_pg:
+        # Newly replayed shadow generations have no pg_statistic entries yet; avoid O(N^2) nested loops.
+        session.execute(text("SET LOCAL enable_nestloop = off"))
 
     # 1. Store-day totals must equal exact aggregation of StoreDayEntry + net formula
     totals_mismatch = session.execute(
@@ -346,6 +350,9 @@ def validate_generation_invariants(
             "LOYALTY_STATUS_MISMATCH",
             f"Loyalty negative-balance flag/debt mismatch on {loy_status_mismatch} accounts",
         )
+
+    if is_pg:
+        session.execute(text("SET LOCAL enable_nestloop = on"))
 
     return RebuildValidationResult(
         store_day_totals_reconciled=True,
