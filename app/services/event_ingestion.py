@@ -19,6 +19,7 @@ from app.core.errors import BatchTooLargeError, EventIdReuseError, UnknownStoreE
 from app.core.logging import get_logger, log_context
 from app.db.models import EventBatch, EventLog, EventOutcome, Store, StoreStream
 from app.domain.business_date import derive_business_date
+from app.projections.giftcards_writer import apply_giftcard_redeem_event
 from app.projections.live_writer import apply_sale_return_void_event
 from app.schemas.common import (
     BatchIngestResponse,
@@ -130,11 +131,18 @@ def _evaluate_intake_time_window(
     decision_at,
     future_skew_tolerance_seconds: int,
 ) -> tuple[OutcomeStatus, str | None]:
-    """Enforce PRD §3.2 48-hour lateness window and future-clock skew guard."""
-    if decision_at - event.occurred_at > MAX_SUPPORTED_LATE_WINDOW:
-        return OutcomeStatus.REJECTED, "LATE_BEYOND_SUPPORTED_WINDOW"
+    """Enforce PRD §3.2 48-hour lateness window and future-clock skew guard.
+
+    For offline giftcard_redeem, reconciliation_deadline (= expires_at + 48h) governs
+    sync acceptance inside apply_giftcard_redeem_event (PRD §3.7).
+    """
     if event.occurred_at - decision_at > timedelta(seconds=future_skew_tolerance_seconds):
         return OutcomeStatus.REJECTED, "FUTURE_OCCURRED_AT"
+    if (
+        event.event_type != TerminalBatchEventType.GIFTCARD_REDEEM
+        and decision_at - event.occurred_at > MAX_SUPPORTED_LATE_WINDOW
+    ):
+        return OutcomeStatus.REJECTED, "LATE_BEYOND_SUPPORTED_WINDOW"
     return OutcomeStatus.ACCEPTED, None
 
 
@@ -306,6 +314,7 @@ def ingest_batch(
 
             retained_results_by_index: dict[int, tuple[BatchItemResult, bool]] = {}
             new_event_ids_by_index: dict[int, UUID] = {}
+            flagged_indices: set[int] = set()
 
             for item in retained:
                 if item.event.event_id in existing_by_id:
@@ -377,8 +386,16 @@ def ingest_batch(
                         generation_id=active_gen,
                         event_row=log_row,
                     )
+                elif item.event.event_type == TerminalBatchEventType.GIFTCARD_REDEEM:
+                    outcome_status, reason_code, is_flagged = apply_giftcard_redeem_event(
+                        session,
+                        generation_id=active_gen,
+                        event_row=log_row,
+                    )
+                    if is_flagged:
+                        flagged_indices.add(item.index)
                 else:
-                    # Gift-card and loyalty domain processors are implemented in M3/M4.
+                    # Loyalty domain processor is implemented in M4.
                     outcome_row = EventOutcome(
                         generation_id=active_gen,
                         event_id=log_row.event_id,
@@ -438,7 +455,7 @@ def ingest_batch(
             duplicates = 0
             pending = 0
             rejected = 0
-            flagged = 0
+            flagged = len(flagged_indices)
             items_out: list[BatchItemResult] = []
 
             for prep in prepared:

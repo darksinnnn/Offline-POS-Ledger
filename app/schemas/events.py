@@ -11,8 +11,10 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 from app.schemas.common import (
     NonEmptyStr,
     StrictNonNegativePointsInt,
+    StrictNonNegativeSeqInt,
     StrictPositiveMinorInt,
     StrictPositivePointsInt,
+    StrictPositiveSeqInt,
     TerminalBatchEventType,
     UtcDateTime,
 )
@@ -66,6 +68,15 @@ class OfflineAllowanceReleasedPayload(BaseModel):
     lease_id: NonEmptyStr
     card_id: NonEmptyStr
     reason: Literal["RECONCILED", "EXPIRED"]
+    finalized_seq: StrictNonNegativeSeqInt | None = None
+
+    @model_validator(mode="after")
+    def validate_finalized_seq(self) -> "OfflineAllowanceReleasedPayload":
+        if self.reason == "RECONCILED" and self.finalized_seq is None:
+            raise ValueError("RECONCILED lease release requires finalized_seq")
+        if self.reason == "EXPIRED" and self.finalized_seq is not None:
+            raise ValueError("EXPIRED lease release must not specify finalized_seq")
+        return self
 
 
 class GiftCardRedeemPayload(BaseModel):
@@ -75,13 +86,20 @@ class GiftCardRedeemPayload(BaseModel):
     amount_minor: StrictPositiveMinorInt
     mode: Literal["online", "offline"]
     lease_id: NonEmptyStr | None = None
+    terminal_seq: StrictPositiveSeqInt | None = None
 
     @model_validator(mode="after")
     def validate_mode_lease(self) -> "GiftCardRedeemPayload":
-        if self.mode == "offline" and not self.lease_id:
-            raise ValueError("Offline giftcard_redeem requires lease_id")
-        if self.mode == "online" and self.lease_id is not None:
-            raise ValueError("Online giftcard_redeem must not specify lease_id")
+        if self.mode == "offline":
+            if not self.lease_id:
+                raise ValueError("Offline giftcard_redeem requires lease_id")
+            if self.terminal_seq is None:
+                raise ValueError("Offline giftcard_redeem requires terminal_seq")
+        if self.mode == "online":
+            if self.lease_id is not None:
+                raise ValueError("Online giftcard_redeem must not specify lease_id")
+            if self.terminal_seq is not None:
+                raise ValueError("Online giftcard_redeem must not specify terminal_seq")
         return self
 
 

@@ -20,6 +20,7 @@ from app.core.database import create_db_engine, create_session_factory
 from app.core.errors import ClockConfigurationError
 from app.core.logging import configure_logging, get_logger
 from app.services.day_close import run_due_store_closes
+from app.services.giftcard_commands import run_lease_lifecycle_tick
 
 logger = get_logger(__name__)
 
@@ -92,6 +93,7 @@ class SchedulerShell:
                 verify_clock_readiness(session, settings=self.settings)
                 clock_pair = capture_clock_pair(session, settings=self.settings)
                 closed = run_due_store_closes(self.session_factory, settings=self.settings)
+                lease_res = run_lease_lifecycle_tick(self.session_factory, settings=self.settings)
                 logger.info(
                     "Scheduler heartbeat",
                     extra={
@@ -100,6 +102,8 @@ class SchedulerShell:
                         "closed_store_days": {
                             sid: [d.isoformat() for d in dates] for sid, dates in closed.items()
                         },
+                        "leases_awaiting": lease_res.transitioned_awaiting,
+                        "leases_released": lease_res.released_count,
                     },
                 )
             except ClockConfigurationError as exc:

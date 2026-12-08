@@ -10,6 +10,8 @@ from datetime import datetime, timezone
 
 import httpx
 import pytest
+from alembic.config import Config as AlembicConfig
+from alembic.script import ScriptDirectory
 from sqlalchemy import create_engine, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
@@ -39,13 +41,14 @@ def e2e_store() -> str:
 def test_nginx_routes_to_both_replicas_and_enforces_idempotency_and_conflict(
     e2e_store: str,
 ) -> None:
-    # Verify stack is reachable and migrated to 0002_ledger_core
+    # Verify stack is reachable and migrated to current Alembic head
+    expected_head = ScriptDirectory.from_config(AlembicConfig("alembic.ini")).get_current_head()
     seen_replicas = set()
     for _ in range(6):
         r = httpx.get(f"{NGINX_BASE_URL}/health/ready", timeout=5)
         assert r.status_code == 200
         seen_replicas.add(r.headers["X-Replica-Id"])
-        assert r.json()["migration_version"] == "0002_ledger_core"
+        assert r.json()["migration_version"] == expected_head
     assert seen_replicas == {"api1", "api2"}
 
     # Concurrent duplicate submissions across Nginx (reaching both containers)

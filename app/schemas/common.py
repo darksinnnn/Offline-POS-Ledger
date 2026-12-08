@@ -44,6 +44,18 @@ StrictPositivePointsInt = Annotated[
     Field(gt=0, le=BIGINT_MAX),
 ]
 
+StrictPositiveSeqInt = Annotated[
+    StrictInt,
+    AfterValidator(_reject_bool),
+    Field(gt=0, le=BIGINT_MAX),
+]
+
+StrictNonNegativeSeqInt = Annotated[
+    StrictInt,
+    AfterValidator(_reject_bool),
+    Field(ge=0, le=BIGINT_MAX),
+]
+
 NonEmptyStr = Annotated[str, Field(min_length=1, max_length=128)]
 UtcDateTime = Annotated[datetime, AfterValidator(_require_utc_datetime)]
 

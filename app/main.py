@@ -6,6 +6,7 @@ from typing import AsyncIterator
 from fastapi import FastAPI, Request, Response
 
 from app.api.routes.events import router as events_router
+from app.api.routes.giftcards import router as giftcards_router
 from app.api.routes.health import router as health_router
 from app.api.routes.stores import router as stores_router
 from app.core.config import Settings, get_settings
@@ -49,6 +50,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(health_router)
     application.include_router(events_router)
     application.include_router(stores_router)
+    application.include_router(giftcards_router)
     return application
 
 
