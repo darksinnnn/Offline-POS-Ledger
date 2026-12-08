@@ -226,17 +226,33 @@ print_status_and_urls() {
     printf '  Health Ready: %s/health/ready\n\n' "$base_url"
 }
 
-build_test_db_url() {
-    if [[ -n "${TEST_DATABASE_URL:-}" ]]; then
-        printf '%s' "$TEST_DATABASE_URL"
-        return 0
-    fi
-    local pg_port pg_user pg_pass pg_db
+build_db_url() {
+    local db_name="$1"
+    local pg_port pg_user pg_pass
     pg_port="$(read_env_value POSTGRES_PORT 5433)"
     pg_user="$(read_env_value POSTGRES_USER postgres)"
     pg_pass="$(read_env_value POSTGRES_PASSWORD postgres)"
+    printf 'postgresql+psycopg://%s:%s@localhost:%s/%s' "$pg_user" "$pg_pass" "$pg_port" "$db_name"
+}
+
+ensure_test_database() {
+    local pg_user pg_db test_db exists
+    pg_user="$(read_env_value POSTGRES_USER postgres)"
     pg_db="$(read_env_value POSTGRES_DB pos_ledger)"
-    printf 'postgresql+psycopg://%s:%s@localhost:%s/%s' "$pg_user" "$pg_pass" "$pg_port" "$pg_db"
+    test_db="${POSTGRES_TEST_DB:-pos_ledger_test}"
+
+    if [[ ! "$test_db" =~ ^[A-Za-z0-9_]+$ ]]; then
+        err "Invalid test database identifier: $test_db"
+        exit 1
+    fi
+
+    exists="$(docker compose exec -T db psql -U "$pg_user" -d "$pg_db" -tAc "SELECT 1 FROM pg_database WHERE datname = '${test_db}'" | tr -d '[:space:]')"
+    if [[ "$exists" != "1" ]]; then
+        log "Creating dedicated integration test database '${test_db}'..."
+        docker compose exec -T db psql -U "$pg_user" -d "$pg_db" -v ON_ERROR_STOP=1 -c "CREATE DATABASE \"${test_db}\"" >/dev/null
+    else
+        log "Using dedicated integration test database '${test_db}'."
+    fi
 }
 
 ensure_stack_reachable_for_tests() {
@@ -274,40 +290,70 @@ cmd_verify() {
     ensure_env_file
     ensure_stack_reachable_for_tests
     ensure_venv
+    ensure_test_database
 
-    local test_db_url api_port
+    local api_port pg_db test_db runtime_pass live_db_url int_db_url
     api_port="$(read_env_value API_PORT 8000)"
-    test_db_url="$(build_test_db_url)"
+    pg_db="$(read_env_value POSTGRES_DB pos_ledger)"
+    test_db="${POSTGRES_TEST_DB:-pos_ledger_test}"
+    runtime_pass="$(read_env_value RUNTIME_DB_PASSWORD ledger_runtime_dev)"
+    live_db_url="$(build_db_url "$pg_db")"
+    int_db_url="${TEST_DATABASE_URL:-$(build_db_url "$test_db")}"
 
-    export TEST_DATABASE_URL="$test_db_url"
+    export RUNTIME_DB_PASSWORD="${RUNTIME_DB_PASSWORD:-$runtime_pass}"
     export E2E_BASE_URL="${E2E_BASE_URL:-http://localhost:${api_port}}"
 
     log "Running unit and property tests..."
     "$VENV_PYTHON" -m pytest -v tests/unit tests/property
 
-    log "Running PostgreSQL integration tests..."
-    "$VENV_PYTHON" -m pytest -v tests/integration
+    log "Running PostgreSQL integration tests against dedicated database '${test_db}' (live '${pg_db}' untouched)..."
+    TEST_DATABASE_URL="$int_db_url" "$VENV_PYTHON" -m pytest -v tests/integration
 
-    log "Running multi-replica Nginx E2E tests..."
-    "$VENV_PYTHON" -m pytest -v tests/e2e
+    log "Running multi-replica Nginx E2E tests (isolated test entities, no migration resets)..."
+    TEST_DATABASE_URL="$live_db_url" "$VENV_PYTHON" -m pytest -v tests/e2e
 
     log "All test suites (unit, property, integration, E2E) passed."
 }
 
 cmd_harness() {
+    local confirmed="false"
+    local arg
+    for arg in "$@"; do
+        case "$arg" in
+            --confirm-destructive)
+                confirmed="true"
+                ;;
+            *)
+                err "Unknown argument for harness: $arg"
+                exit 2
+                ;;
+        esac
+    done
+    if [[ "${ALLOW_DESTRUCTIVE_HARNESS:-false}" == "true" ]]; then
+        confirmed="true"
+    fi
+
+    if [[ "$confirmed" != "true" ]]; then
+        err "Refusing destructive harness execution without explicit authorization."
+        err "The 100k harness executes 'alembic downgrade base && upgrade head' against the active Compose database and injects replica/DB faults."
+        err "Re-run explicitly with: ./run.sh harness --confirm-destructive  (or ALLOW_DESTRUCTIVE_HARNESS=true ./run.sh harness)"
+        exit 1
+    fi
+
     check_docker
     ensure_env_file
     ensure_stack_reachable_for_tests
     ensure_venv
 
-    local test_db_url api_port pg_port pg_db runtime_pass
+    local api_port pg_port pg_db runtime_pass live_db_url
     api_port="$(read_env_value API_PORT 8000)"
     pg_port="$(read_env_value POSTGRES_PORT 5433)"
     pg_db="$(read_env_value POSTGRES_DB pos_ledger)"
     runtime_pass="$(read_env_value RUNTIME_DB_PASSWORD ledger_runtime_dev)"
-    test_db_url="$(build_test_db_url)"
+    live_db_url="$(build_db_url "$pg_db")"
 
-    export TEST_DATABASE_URL="$test_db_url"
+    export RUNTIME_DB_PASSWORD="${RUNTIME_DB_PASSWORD:-$runtime_pass}"
+    export TEST_DATABASE_URL="${TEST_DATABASE_URL:-$live_db_url}"
     export RUNTIME_DATABASE_URL="${RUNTIME_DATABASE_URL:-postgresql+psycopg://ledger_runtime:${runtime_pass}@localhost:${pg_port}/${pg_db}}"
     export E2E_BASE_URL="${E2E_BASE_URL:-http://localhost:${api_port}}"
 
@@ -338,20 +384,23 @@ Commands:
               wait for PostgreSQL/migrations/replicas/Nginx, and print URLs.
   status      Show container status, /health/live, /health/ready, and URLs.
   logs        Print recent logs across db, migrate, api1, api2, nginx, scheduler.
-  verify      Ensure Python 3.12 .venv + dev deps and run unit, property,
-              PostgreSQL integration, and 2-replica E2E test suites.
-  harness     Run the 100,000-event deterministic chaos/load harness (seed=42).
+  verify      Ensure Python 3.12 .venv + dev deps, provision dedicated 'pos_ledger_test',
+              and run unit, property, PostgreSQL integration (isolated DB), and E2E suites.
+  harness     Run the 100,000-event chaos/load harness (seed=42). Requires explicit
+              '--confirm-destructive' (or ALLOW_DESTRUCTIVE_HARNESS=true) because it resets DB.
   down        Stop Compose services cleanly without deleting PostgreSQL volumes.
   help        Show this help message.
 
-Environment & Compatibility:
-  - Tested for Linux/macOS (Docker Engine + Docker Compose v2), WSL2, and Git Bash.
-  - Existing .env files are preserved; never runs destructive volume resets.
+Database Safety:
+  - './run.sh' and './run.sh down' never reset 'pos_ledger'.
+  - './run.sh verify' isolates Alembic downgrade/upgrade cycles inside 'pos_ledger_test'.
+  - './run.sh harness' refuses to reset 'pos_ledger' unless explicitly confirmed.
 EOF
 }
 
 main() {
     local cmd="${1:-up}"
+    shift || true
     case "$cmd" in
         up|"")
             cmd_up
@@ -366,7 +415,7 @@ main() {
             cmd_verify
             ;;
         harness)
-            cmd_harness
+            cmd_harness "$@"
             ;;
         down)
             cmd_down

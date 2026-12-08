@@ -60,7 +60,7 @@ Terminals never authoritatively set `business_date`. Services derive `economic_b
 
 ## Gift-Card Protection
 
-Offline capacity is issued via terminal-bound `gift_card_leases` rather than shared store limits so disconnected tills cannot multiply exposure. On `POST /leases`, the card lock checks both total unreleased allowances (`<= balance + E_max`) and per-store caps (`<= A_store_max`). Syncing offline redemptions enforces terminal ownership, uniqueness per `(generation_id, lease_id, lease_seq)` (`1..N` per lease), `issued_at <= occurred_at < expires_at`, and `decision_at <= reconciliation_deadline` (`expires_at + 48h`). Expired leases keep capacity reserved until either reconciliation grace expires (`as_of > reconciliation_deadline`) or a terminal explicitly finalizes contiguous sequences `1..finalized_seq`. Online redemptions check `max(0, current_balance - total_unreleased_lease_allowance)`.
+Offline capacity is issued via terminal-bound `gift_card_leases` rather than shared store limits so disconnected tills cannot multiply exposure. On `POST /leases` (and `POST /allowances`), the card lock checks both total unreleased allowances (`<= balance + E_max`) and per-store caps (`<= A_store_max`). Syncing offline redemptions enforces terminal ownership, uniqueness per `(generation_id, lease_id, lease_seq)` (`1..N` per lease), `issued_at <= occurred_at < expires_at`, and `decision_at <= reconciliation_deadline` (`expires_at + 48h`). Expired leases keep capacity reserved until either reconciliation grace expires (`as_of > reconciliation_deadline`) or a terminal explicitly finalizes contiguous sequences `1..finalized_seq`. Online redemptions (`POST /redeem-online`) check `max(0, current_balance - total_unreleased_lease_allowance)`.
 
 ---
 

@@ -40,13 +40,13 @@ flowchart LR
     C[POS Terminals / Harness] --> N[Nginx Reverse Proxy :8000]
     N --> A1[FastAPI Replica 1 :8000]
     N --> A2[FastAPI Replica 2 :8000]
-    A1 --> DB[(PostgreSQL 18.6 :5433)]
+    A1 --> DB[(PostgreSQL 18.6 127.0.0.1:5433)]
     A2 --> DB
     S[Advisory-Locked Scheduler] --> DB
 ```
 
 1. **Ingress (`nginx`):** Round-robins client traffic across stateless replicas (`api1`, `api2`), exposes `/health/*` and OpenAPI routes, and configures `proxy_read_timeout 600s` (`proxy_next_upstream off`) for `/api/v1/admin/rebuild`.
-2. **Database Boot (`migrate`):** Runs `alembic upgrade head` once after PostgreSQL passes health checks, provisioning schema, append-only triggers, and the `ledger_runtime` role.
+2. **Database Boot (`migrate`):** Runs `alembic upgrade head` once after PostgreSQL passes health checks, provisioning schema, append-only triggers, and the `ledger_runtime` role. Host access to PostgreSQL binds strictly to `127.0.0.1:${POSTGRES_PORT:-5433}`.
 3. **Stateless API Replicas (`api1`, `api2`):** Single-process Uvicorn instances connecting as `ledger_runtime` with bounded pools (`DB_POOL_SIZE=10`, `DB_MAX_OVERFLOW=5`). All business commands append to `event_log` and update generation-scoped projections inside one ACID transaction.
 4. **Background Scheduler (`scheduler`):** Single leader via PostgreSQL advisory lock (`scheduler_lock_key`) running periodic due `02:00` day closes and expired gift-card reconciliation releases (`as_of > reconciliation_deadline`).
 
@@ -107,17 +107,20 @@ Core REST endpoints:
 
 | Method | Path | Responsibility |
 | --- | --- | --- |
+| `GET` | `/health/live` | Liveness check (`replica_id` and `X-Replica-Id` header) |
+| `GET` | `/health/ready` | Database connectivity, Alembic head, and clock readiness |
 | `POST` | `/api/v1/events/batch` | Atomic batch ingestion (`<= 500` events), canonical payload checks, dedupe |
 | `GET` | `/api/v1/events/{event_id}` | Event journal entry and active-generation outcome lookup |
 | `POST` | `/api/v1/stores/{store_id}/day-close` | Idempotent business-day seal under canonical store mutex |
 | `GET` | `/api/v1/stores/{store_id}/totals` | Store-day financial totals (`gross`, `returns`, `voids`, `adjustments`, `net`) |
 | `POST` | `/api/v1/giftcards/{card_id}/load` | Gift-card creation or balance top-up (`Idempotency-Key`) |
 | `POST` | `/api/v1/giftcards/{card_id}/leases` | Terminal-bound offline allowance issuance (`Idempotency-Key`) |
+| `POST` | `/api/v1/giftcards/{card_id}/allowances` | Compatibility alias for terminal-bound offline lease issuance (`Idempotency-Key`) |
+| `POST` | `/api/v1/giftcards/{card_id}/redeem-online` | Online gift-card redemption excluding offline lease reserves (`Idempotency-Key`) |
 | `POST` | `/api/v1/giftcards/{card_id}/leases/{lease_id}/release` | Contiguous `lease_seq` (`1..finalized_seq`) finalized release (`Idempotency-Key`) |
-| `POST` | `/api/v1/giftcards/{card_id}/redeem` | Online gift-card redemption excluding offline lease reserves (`Idempotency-Key`) |
 | `GET` | `/api/v1/giftcards/{card_id}` | Current balance, exposure limits, active leases, and audit log |
 | `POST` | `/api/v1/loyalty/{account_id}/opening-balance` | One-time loyalty opening balance (`Idempotency-Key`) |
-| `POST` | `/api/v1/loyalty/{account_id}/redeem` | Online loyalty point burn guarded against non-negative balance (`Idempotency-Key`) |
+| `POST` | `/api/v1/loyalty/{account_id}/burn-online` | Online loyalty point burn guarded against non-negative balance (`Idempotency-Key`) |
 | `GET` | `/api/v1/loyalty/{account_id}` | PN-counter balance breakdown (`opening + sum(P) - sum(N)`) and audit trail |
 | `POST` | `/api/v1/admin/rebuild` | Exclusive `writer_gate` shadow rebuild and atomic generation switch |
 
@@ -125,17 +128,19 @@ Core REST endpoints:
 
 ## 9. Running Automated Tests
 
-Run the full automated test suite (`unit`, `property`, PostgreSQL `integration`, and 2-replica `e2e`) via:
+Run the full automated test suite (`unit`, `property`, isolated PostgreSQL `integration`, and 2-replica `e2e`) via:
 
 ```bash
 ./run.sh verify
 ```
 
-Or run individual layers manually (against PostgreSQL on `localhost:5433` and Nginx on `localhost:8000`):
+`./run.sh verify` automatically provisions a dedicated **`pos_ledger_test`** database for integration tests (which run `alembic downgrade base && upgrade head`), keeping the active **`pos_ledger`** application database intact. E2E tests (`tests/e2e`) execute against the running stack using isolated per-test identifiers without any migration resets.
+
+Or run individual layers manually:
 
 ```bash
 pytest -v tests/unit tests/property
-TEST_DATABASE_URL="postgresql+psycopg://postgres:postgres@localhost:5433/pos_ledger" pytest -v tests/integration
+TEST_DATABASE_URL="postgresql+psycopg://postgres:postgres@localhost:5433/pos_ledger_test" pytest -v tests/integration
 TEST_DATABASE_URL="postgresql+psycopg://postgres:postgres@localhost:5433/pos_ledger" pytest -v tests/e2e
 ```
 
@@ -147,10 +152,10 @@ Verified baseline results on this codebase:
 
 ## 10. Running the 100,000-Event Verification Harness
 
-Execute the full deterministic chaos, concurrency, load, rebuild parity, and failure-recovery harness:
+The 100,000-event harness performs a full database reset (`alembic downgrade base && upgrade head`) and injects replica/connection faults. Accordingly, `./run.sh harness` refuses execution unless explicitly authorized:
 
 ```bash
-./run.sh harness
+./run.sh harness --confirm-destructive
 # Equivalent direct command:
 python -m harness.run --events 100000 --seed 42
 ```
@@ -182,7 +187,9 @@ Machine-readable outputs are saved under `harness/reports/` (`m6_report_seed_42.
 - **Trusted internal terminals & UTC clock assumption:** Production authentication, mTLS, and cryptographic terminal signing are excluded; intake enforces a `-60s` future skew and `48h` max upload lateness window.
 - **Single currency & single PostgreSQL primary:** Monetary amounts are integer minor units (`BIGINT`) with no FX conversion; HA failover / read replicas / multi-region active-active are out of scope.
 - **Rebuild write pause:** `POST /api/v1/admin/rebuild` holds `writer_gate FOR UPDATE` during full journal replay (~126s at ~89k events); MVCC read queries remain unblocked on the active generation, while writers queue until the atomic pointer switch commits.
-- **Platform compatibility:** `run.sh` targets Linux and macOS (Docker Engine + Docker Compose v2), and also handles WSL2 and Windows Git Bash `.venv` paths. Note that `tests/integration` resets the target database via Alembic `downgrade base && upgrade head` using `TEST_DATABASE_URL`; never point `TEST_DATABASE_URL` at a database whose data you wish to retain.
+- **Local development credentials & host binding:** PostgreSQL binds only to `127.0.0.1:${POSTGRES_PORT:-5433}`. `.env.example` contains **local-development-only** sample credentials; Compose does not supply fallback passwords if `.env` omits them.
+- **Database reset behavior:** `./run.sh` and `./run.sh down` never reset databases. `./run.sh verify` resets only the dedicated `pos_ledger_test` database (`tests/integration/conftest.py` refuses non-`*_test` databases unless `ALLOW_DESTRUCTIVE_TEST_DB=true`). Only `./run.sh harness --confirm-destructive` (or direct `python -m harness.run` without `--no-reset`) resets `pos_ledger`.
+- **Platform compatibility:** `run.sh` targets Linux and macOS (Docker Engine + Docker Compose v2), and also handles WSL2 and Windows Git Bash `.venv` paths.
 
 ---
 

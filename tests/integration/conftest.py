@@ -9,14 +9,14 @@ from typing import Iterator
 import pytest
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import Engine, create_engine, text
+from sqlalchemy import Engine, create_engine, make_url, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.db.models import Store
 
-DEFAULT_TEST_DB_URL = "postgresql+psycopg://postgres:postgres@localhost:5433/pos_ledger"
+DEFAULT_TEST_DB_URL = "postgresql+psycopg://postgres:postgres@localhost:5433/pos_ledger_test"
 
 
 def get_test_database_url() -> str:
@@ -38,6 +38,13 @@ def test_db_url() -> str:
 
 @pytest.fixture(scope="session")
 def migrated_engine(test_db_url: str) -> Iterator[Engine]:
+    db_name = make_url(test_db_url).database or ""
+    if not db_name.endswith("_test") and os.environ.get("ALLOW_DESTRUCTIVE_TEST_DB", "").lower() != "true":
+        raise RuntimeError(
+            f"Refusing to run destructive Alembic downgrade base against non-test database '{db_name}'. "
+            "Use a dedicated '*_test' database (default: pos_ledger_test) or set ALLOW_DESTRUCTIVE_TEST_DB=true."
+        )
+
     engine = create_engine(test_db_url, pool_pre_ping=True, future=True)
     # Verify real PostgreSQL is reachable; fail loudly if unavailable
     with engine.connect() as conn:
